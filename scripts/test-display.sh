@@ -54,12 +54,14 @@ stop)
   # Ends only what this script started: processes carrying the private bus address, and the copy's wineserver
   a=$(sed -n 's#^DBUS_SESSION_BUS_ADDRESS=unix:path=\([^,]*\).*#\1#p' "$T/run/env" 2>/dev/null)
   pids=$(cat "$T/run/session.pid" 2>/dev/null || true)
-  if [ -n "$a" ]; then
-    for p in $(pgrep -u "$(id -u)"); do
-      [ "$p" = $$ ] && continue
-      grep -qa "DBUS_SESSION_BUS_ADDRESS=unix:path=$a" "/proc/$p/environ" 2>/dev/null && pids="$pids $p"
-    done
-  fi
+  # dbus-daemon has no bus address in its own environment; everything start launched carries XDG_CONFIG_HOME=$T/cfg
+  for p in $(pgrep -u "$(id -u)"); do
+    [ "$p" = $$ ] && continue
+    e=$(tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null) || continue
+    if grep -qxF "XDG_CONFIG_HOME=$T/cfg" <<<"$e" || { [ -n "$a" ] && grep -qF "DBUS_SESSION_BUS_ADDRESS=unix:path=$a" <<<"$e"; }; then
+      pids="$pids $p"
+    fi
+  done
   # shellcheck source=/dev/null
   . "$T/env" 2>/dev/null || true
   r=${TUXOFFICE_SYSTEM_RUNNER:-/usr/lib/tuxoffice/runner}
