@@ -1,0 +1,64 @@
+#!/bin/bash
+# Start Word, Excel or PowerPoint from a TuxOffice prefix, each as its own desktop app
+# usage: ms-office [word|excel|powerpoint] [file...]
+#   files may be Linux paths (spaces and CJK are fine) or file:// URIs
+#   settings: ${XDG_CONFIG_HOME:-~/.config}/ms-office/env (see docs/config.md)
+set -u
+conf=${MS_OFFICE_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/ms-office/env}
+# shellcheck source=/dev/null
+[ -f "$conf" ] && . "$conf"
+
+tux=${MS_OFFICE_TUXOFFICE:-$(command -v tuxoffice || echo /usr/bin/tuxoffice)}
+export TUXOFFICE_HOME=${TUXOFFICE_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/tuxoffice}
+export WINEPREFIX=${MS_OFFICE_PREFIX:-$TUXOFFICE_HOME/prefixes/office} WINEARCH=win64
+export TUXOFFICE_PREFIX=$WINEPREFIX
+[ -n "${TUXOFFICE_SYSTEM_RUNNER:-}" ] && export TUXOFFICE_SYSTEM_RUNNER
+runner=${TUXOFFICE_SYSTEM_RUNNER:-/usr/lib/tuxoffice/runner}
+[ -x "$runner/bin/wine" ] || runner=$TUXOFFICE_HOME/runners/$(ls "$TUXOFFICE_HOME/runners" 2>/dev/null | head -1)
+W=$runner/bin
+[ -n "${MS_OFFICE_EXTRA_PATH:-}" ] && export PATH=$MS_OFFICE_EXTRA_PATH:$PATH
+export TUXOFFICE_SPLASH=${TUXOFFICE_SPLASH:-0}
+[ -n "${TUXOFFICE_SCALE:-}" ] && export TUXOFFICE_SCALE
+[ -n "${TUXOFFICE_GRAPHICS:-}" ] && export TUXOFFICE_GRAPHICS
+export XMODIFIERS=${XMODIFIERS:-@im=fcitx}
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/ms-office
+mkdir -p "$STATE"
+log() { echo "$(date '+%F %T') ms-office: $*" >>"$STATE/last.log"; }
+
+app=${1:-word}; [ $# -gt 0 ] && shift
+# The runner names X11 windows steam_app_<SteamAppId>; one id per app gives each its own taskbar entry and icon
+case $app in
+  word | excel | powerpoint | outlook | onenote | access | publisher) export SteamAppId=ms-office-$app ;;
+esac
+
+# x11 on Xwayland is the default: the native Wayland driver had menu and input offsets on HiDPI
+# Wine picks the graphics driver per wineserver session, so it changes only while no Windows process of this prefix runs
+want=${MS_OFFICE_GRAPHICS:-x11}
+export TUXOFFICE_X11=${TUXOFFICE_X11:-1}
+if ! grep -q "^\"Graphics\"=\"$want\"" "$WINEPREFIX/user.reg" && ! pgrep -u "$(id -u)" -f 'C:\\.*\.(exe|EXE)' >/dev/null; then
+  WINEDEBUG=-all "$W/wine" reg add 'HKCU\Software\Wine\Drivers' /v Graphics /d "$want" /f >/dev/null 2>&1
+  WINEDEBUG=-all "$W/wineserver" -w
+  log "Graphics -> $want"
+fi
+
+# ClickToRun's service exits when no ordinary process lives in the prefix: keep one
+keepalive_running() {
+  local p
+  for p in $(pgrep -u "$(id -u)" -f 'ping -n 86400 127.0.0.1'); do
+    tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -qxF "WINEPREFIX=$WINEPREFIX" && return 0
+  done
+  return 1
+}
+if [ "${MS_OFFICE_KEEPALIVE:-1}" = 1 ] && ! keepalive_running; then
+  setsid env -u SteamAppId "$W/wine" cmd /c "ping -n 86400 127.0.0.1 >nul" >/dev/null 2>&1 </dev/null &
+  sleep 2
+fi
+
+# Office draws its window shadows as separate transparent X windows; under Xwayland they show as stray lines
+helper=$WINEPREFIX/drive_c/ms-office/office-noshadow.exe
+if [ "${MS_OFFICE_SHADOWS:-0}" = 0 ] && [ -f "$helper" ]; then
+  setsid env -u SteamAppId WINEDEBUG=-all "$W/wine" 'C:\ms-office\office-noshadow.exe' >/dev/null 2>&1 </dev/null &
+fi
+
+log "run $app $*"
+exec "$tux" run "$app" "$@" >>"$STATE/last.log" 2>&1

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Microsoft Excel
+GenericName=Spreadsheet
+Comment=Microsoft Excel via Wine (TuxOffice runner)
+Exec=@BIN@ excel %f
+TryExec=@BIN@
+Icon=ms-office-excel
+Terminal=false
+Categories=Office;Spreadsheet;
+MimeType=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.ms-excel;application/vnd.ms-excel.sheet.macroEnabled.12;application/vnd.openxmlformats-officedocument.spreadsheetml.template;
+StartupNotify=true
+StartupWMClass=steam_app_ms-office-excel
